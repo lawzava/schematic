@@ -1,0 +1,326 @@
+{
+  "project": "project-story",
+  "environment": "prod",
+  "stackVersion": "mvp2-v1",
+  "resources": [
+    {
+      "key": "data/table.customers-id",
+      "kind": "sqlite.table",
+      "owner": "data",
+      "spec": {
+        "access": {
+          "read": "owner",
+          "write": "owner"
+        },
+        "columns": [
+          {
+            "id": "customer-id",
+            "name": "id",
+            "nullable": false,
+            "primary": true,
+            "type": "TEXT",
+            "unique": false
+          },
+          {
+            "id": "customer-email",
+            "name": "email",
+            "nullable": false,
+            "primary": false,
+            "type": "TEXT",
+            "unique": true
+          },
+          {
+            "id": "customer-user",
+            "name": "user_id",
+            "nullable": false,
+            "primary": false,
+            "ref": {
+              "name": "users.user",
+              "nodeId": "users"
+            },
+            "type": "TEXT",
+            "unique": false
+          }
+        ],
+        "id": "customers-id",
+        "indexes": [],
+        "name": "customers"
+      },
+      "safety": {
+        "dataBearing": true
+      }
+    },
+    {
+      "key": "data/table.orders-id",
+      "kind": "sqlite.table",
+      "owner": "data",
+      "spec": {
+        "access": {
+          "read": "owner",
+          "write": "logic-only"
+        },
+        "columns": [
+          {
+            "id": "order-id",
+            "name": "id",
+            "nullable": false,
+            "primary": true,
+            "type": "TEXT",
+            "unique": false
+          },
+          {
+            "id": "order-customer",
+            "name": "customer_id",
+            "nullable": false,
+            "primary": false,
+            "ref": {
+              "columnId": "customer-id",
+              "name": "customers.id",
+              "tableId": "customers-id"
+            },
+            "type": "TEXT",
+            "unique": false
+          },
+          {
+            "id": "order-amount",
+            "name": "amount_cents",
+            "nullable": false,
+            "primary": false,
+            "type": "INTEGER",
+            "unique": false
+          },
+          {
+            "default": "'pending'",
+            "id": "order-status",
+            "name": "status",
+            "nullable": false,
+            "primary": false,
+            "type": "TEXT",
+            "unique": false
+          },
+          {
+            "default": false,
+            "id": "order-paid",
+            "name": "paid",
+            "nullable": false,
+            "primary": false,
+            "type": "INTEGER",
+            "unique": false
+          }
+        ],
+        "id": "orders-id",
+        "indexes": [
+          {
+            "columns": [
+              {
+                "id": "order-customer",
+                "name": "customer_id"
+              }
+            ],
+            "id": "order-customer-index",
+            "name": "by_customer",
+            "unique": false
+          }
+        ],
+        "name": "orders"
+      },
+      "safety": {
+        "dataBearing": true
+      }
+    },
+    {
+      "key": "email/preset",
+      "kind": "integration.preset",
+      "owner": "email",
+      "spec": {
+        "auth": "none",
+        "authHeader": "",
+        "baseURL": "",
+        "credentials": {
+          "apiKey": "MAIL_KEY"
+        },
+        "from": "app@example.test",
+        "headers": {},
+        "integration": "email",
+        "preset": "email",
+        "replyTo": "",
+        "slug": "email"
+      }
+    },
+    {
+      "key": "frontend/access.front-data",
+      "kind": "access.policy",
+      "owner": "frontend",
+      "spec": {
+        "consumer": "frontend",
+        "data": "data",
+        "mode": "readwrite",
+        "tables": [
+          "customers-id",
+          "orders-id"
+        ],
+        "users": "users"
+      }
+    },
+    {
+      "key": "frontend/identity.front-users",
+      "kind": "auth.binding",
+      "owner": "frontend",
+      "spec": {
+        "consumer": "frontend",
+        "users": "users"
+      }
+    },
+    {
+      "key": "frontend/route",
+      "kind": "route",
+      "owner": "frontend",
+      "spec": {
+        "domain": "",
+        "pathPrefix": "/prod/shop/",
+        "site": "frontend/site"
+      }
+    },
+    {
+      "key": "frontend/site",
+      "kind": "static.site",
+      "owner": "frontend",
+      "spec": {
+        "configKeys": [
+          "FEATURE",
+          "PUBLIC_API"
+        ],
+        "configPath": "/config.json",
+        "source": {
+          "asset": "site.zip",
+          "type": "release",
+          "url": "https://example.invalid/shop"
+        }
+      }
+    },
+    {
+      "key": "report/access.report-data",
+      "kind": "access.policy",
+      "owner": "report",
+      "spec": {
+        "consumer": "report",
+        "data": "data",
+        "mode": "read",
+        "tables": [
+          "orders-id"
+        ]
+      }
+    },
+    {
+      "key": "report/graph",
+      "kind": "logic.graph",
+      "owner": "report",
+      "spec": {
+        "links": [
+          {
+            "edge": "report-data",
+            "kind": "data",
+            "port": "data-api",
+            "slug": "data",
+            "target": "data"
+          },
+          {
+            "edge": "report-email",
+            "kind": "integration",
+            "port": "outbound",
+            "slug": "email",
+            "target": "email"
+          }
+        ],
+        "logic": "report",
+        "retries": 0,
+        "slug": "nightly-report",
+        "timeoutSeconds": 30
+      }
+    },
+    {
+      "key": "report/http.http",
+      "kind": "route",
+      "owner": "report",
+      "spec": {
+        "logic": "report",
+        "method": "POST",
+        "pathPrefix": "/prod/nightly-report/run",
+        "slug": "run",
+        "trigger": "http"
+      }
+    },
+    {
+      "key": "report/schedule.night",
+      "kind": "schedule",
+      "owner": "report",
+      "spec": {
+        "cron": "0 2 * * *",
+        "logic": "report",
+        "slug": "every-night",
+        "trigger": "night",
+        "tz": "UTC"
+      }
+    },
+    {
+      "key": "report/step.code",
+      "kind": "logic.step",
+      "owner": "report",
+      "spec": {
+        "config": {
+          "language": "go",
+          "source": "package main"
+        },
+        "from": [],
+        "kind": "step.code",
+        "logic": "report",
+        "node": "code",
+        "slug": "build-report"
+      }
+    },
+    {
+      "key": "users/auth",
+      "kind": "users.auth",
+      "owner": "users",
+      "spec": {
+        "provider": "email-password",
+        "roles": [],
+        "signupRoles": []
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "frontend/access.front-data",
+      "to": "data/table.customers-id"
+    },
+    {
+      "from": "frontend/access.front-data",
+      "to": "data/table.orders-id"
+    },
+    {
+      "from": "frontend/identity.front-users",
+      "to": "users/auth"
+    },
+    {
+      "from": "frontend/route",
+      "to": "frontend/site"
+    },
+    {
+      "from": "frontend/site",
+      "to": "frontend/access.front-data"
+    },
+    {
+      "from": "report/access.report-data",
+      "to": "data/table.orders-id"
+    },
+    {
+      "from": "report/http.http",
+      "to": "report/access.report-data"
+    },
+    {
+      "from": "report/schedule.night",
+      "to": "report/access.report-data"
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+schematic report
+Version: test
+Period: all recorded activity (UTC dates)
+Counts and dates only: no project, block or table names, intents, notes,
+prompts, emails, user, actor or session IDs, or config values. Read from
+the local data directory; nothing was sent anywhere. Paste it as is.
+
+Activity
+  first activity                       2026-11-01
+  last activity                        2026-11-03
+  active days                          3
+
+Edits by surface        ops changes  sessions    share
+  canvas                  5       4         2    38.5%
+  HTTP API                2       2         1    15.4%
+  MCP                     4       3         2    30.8%
+  in-app LLM              2       1         1    15.4%
+  system                  0       0         0     0.0%
+  total                  13      10         6   100.0%
+
+Edits by actor type     ops changes  sessions    share
+  user                    7       6         3    53.8%
+  agent                   4       3         2    30.8%
+  llm                     2       1         1    15.4%
+  system                  0       0         0     0.0%
+  total                  13      10         6   100.0%
+
+Canvas is the browser UI, HTTP API any other client writing as the user,
+MCP the agents, in-app LLM the edit-time model. Ops include layout and ink.
+
+Prod generations     applied  failed  unfinished
+  promotes                 2       1           0
+  stack upgrades           1       0           0
+  rollbacks                1       0           0
+  total                    5
+
+Schema changes (steps of applied prod generations)
+  tables created                       3
+  columns added                        1
+  tables altered (rebuilt or renamed)  1
+  tables dropped                       1
+  non-destructive steps                4
+  destructive steps                    2
+  generations with a destructive step  2
+
+Draft
+  generations recorded                 4
+  applies (changed models)             2
+  stack upgrades                       2

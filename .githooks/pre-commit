@@ -1,0 +1,22 @@
+#!/bin/sh
+# Pre-commit: gofmt on staged Go files, then gitleaks on the staged diff.
+# Enable once per clone: git config core.hooksPath .githooks
+set -eu
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR -z -- '*.go' | tr '\0' ' ')
+if [ -n "$staged" ]; then
+	# shellcheck disable=SC2086
+	unformatted=$(gofmt -l $staged)
+	if [ -n "$unformatted" ]; then
+		echo "pre-commit: these files need gofmt:" >&2
+		echo "$unformatted" >&2
+		echo "run: gofmt -w <files>" >&2
+		exit 1
+	fi
+fi
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+	echo "pre-commit: gitleaks is not installed; install it from https://github.com/gitleaks/gitleaks" >&2
+	exit 1
+fi
+exec gitleaks protect --staged --redact --no-banner

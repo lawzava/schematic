@@ -1,0 +1,69 @@
+{
+  "project": "proj-1",
+  "revision": 7,
+  "nodes": [
+    {
+      "id": "n-data",
+      "kind": "data",
+      "kindVersion": 1,
+      "slug": "shop",
+      "config": {
+        "tables": [
+          {
+            "id": "t-orders",
+            "name": "orders",
+            "columns": [
+              {
+                "id": "c-amount",
+                "name": "amount",
+                "type": "integer"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "n-web",
+      "kind": "frontend",
+      "kindVersion": 1,
+      "slug": "web",
+      "config": {
+        "source": {
+          "type": "zip",
+          "upload": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "id": "n-logic",
+      "kind": "logic",
+      "kindVersion": 1,
+      "slug": "jobs",
+      "config": {}
+    },
+    {
+      "id": "n-trig",
+      "parent": "n-logic",
+      "kind": "trigger.http",
+      "kindVersion": 1,
+      "slug": "hook",
+      "config": {
+        "method": "POST",
+        "path": "/hook"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-1",
+      "from": "n-web",
+      "fromPort": "data-api",
+      "to": "n-data",
+      "toPort": "data-api",
+      "config": {
+        "mode": "read"
+      }
+    }
+  ]
+}

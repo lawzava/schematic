@@ -1,0 +1,34 @@
+# spike build output
+spike/gio-canvas/dist/
+
+# local state
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+!.env.example
+.megapowers/
+.playwright-cli/
+
+# machine-specific agent notes
+AGENTS.local.md
+
+# runtime data (feedback bundles, later the database)
+/data/
+
+# dev loop output (go run ./tools/dev): UI build, server binary, dev data
+/.dev/
+
+# built UI inside the embed directory; only the placeholder is tracked
+/webui/dist/*
+!/webui/dist/index.html
+
+# build output
+/schematic
+*.wasm
+*.wasm.br
+*.wasm.gz
+*.test
+*.out
+coverage.*

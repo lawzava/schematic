@@ -1,0 +1,44 @@
+name: release
+
+# A pushed v* tag builds the tester binaries with tools/release and attaches
+# them, with SHA256SUMS, to the GitHub release of that tag (issue #97). The
+# release logic lives in the Go tool; this workflow only runs the checks and
+# the tool (build, then -publish). tools/release/workflow_test.go checks this
+# file.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+      - name: Build the release archives
+        run: go run ./tools/release -version "$GITHUB_REF_NAME" -out "$RUNNER_TEMP/release"
+      # Uploads to a draft release (a rerun reuses its own draft), checks that
+      # the draft holds exactly the built files, then publishes it. The draft
+      # targets GITHUB_SHA, and each change first checks that the tag still
+      # names that commit. A release that is already published is never
+      # changed: the step fails instead.
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: go run ./tools/release -publish -version "$GITHUB_REF_NAME" -out "$RUNNER_TEMP/release"

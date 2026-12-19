@@ -1,0 +1,43 @@
+# Preview deployment for the owner's Coolify (not part of the product,
+# which is one binary with no Docker, decision #31).
+# Keep upstream ports private. For remote use set all three origins to
+# distinct HTTPS names and preserve Host at the gateway (docs/install.md).
+# Coolify resolves the build context from the repository root, not from
+# this file's directory. Locally, run from the root:
+#   docker compose -f deploy/coolify/compose.yaml --project-directory . up
+services:
+  schematic:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${SOURCE_COMMIT:-dev}
+    environment:
+      SCHEMATIC_EDITOR_ORIGIN: "${SCHEMATIC_EDITOR_ORIGIN:-http://localhost:7480}"
+      SCHEMATIC_PREVIEW_ORIGIN: "${SCHEMATIC_PREVIEW_ORIGIN:-http://preview.localhost:7481}"
+      SCHEMATIC_LIVE_ORIGIN: "${SCHEMATIC_LIVE_ORIGIN:-http://live.localhost:7481}"
+      SCHEMATIC_OPENAI_API_KEY: "${SCHEMATIC_OPENAI_API_KEY:-}"
+      SCHEMATIC_OPENAI_MODEL: "${SCHEMATIC_OPENAI_MODEL:-gpt-5.4-mini}"
+      SCHEMATIC_OPENAI_DAILY_CALLS: "${SCHEMATIC_OPENAI_DAILY_CALLS-100}"
+      SCHEMATIC_MCP_TOKEN: "${SCHEMATIC_MCP_TOKEN:-}"
+    ports:
+      - "${SCHEMATIC_BIND:-127.0.0.1}:7480:8080"
+      # The served system: the draft at /draft/<frontend>/ (SCHEMATIC_APPS_ADDR
+      # inside the container defaults to :8081).
+      - "${SCHEMATIC_BIND:-127.0.0.1}:7481:8081"
+    # The whole data directory (model, app SQLite, snapshots, history git,
+    # secret.key) is one named volume, so a redeploy keeps it. Deleting the
+    # volume deletes the system.
+    volumes:
+      - schematic-data:/data
+    # The image has no shell or curl: /healthcheck is a static Go binary
+    # (tools/healthcheck) that wants 200 and "status":"ok".
+    healthcheck:
+      test: ["CMD", "/healthcheck", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  schematic-data:

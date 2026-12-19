@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+      # The acceptance oracles M1 to M13 (docs/block-catalog-and-model.md
+      # section 13) by name, so their result shows on its own. The root
+      # TestOracleSuite tests fail when an oracle has no test.
+      - name: oracle tests (M1 to M13)
+        run: go test -run '^TestM([1-9]|1[0-3])[A-Z]' ./...
+      - name: go vet (WASM UI)
+        run: go vet ./ui/...
+        env:
+          GOOS: js
+          GOARCH: wasm
+      - name: Build WASM UI with gogio
+        run: go run gioui.org/cmd/gogio@v0.10.3 -target js -name schematic -ldflags="-s -w" -o "$RUNNER_TEMP/ui" ./ui
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gitleaks
+        run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact --no-banner .
