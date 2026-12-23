@@ -98,18 +98,14 @@ model and one per stack upgrade; the report counts both.
 
 ## Source notes
 
-Clone this repository and build from the checkout. The Go module path
-`github.com/lawzava/schematic` points to the private development repository.
-`go install github.com/lawzava/schematic/cmd/schematic@latest` does not
-install this snapshot or build its editor.
+Clone this repository and build from the checkout, as shown above.
+`go install github.com/lawzava/schematic/cmd/schematic@latest` builds the
+server with a placeholder page instead of the editor.
 
-Code nodes already have the SDK. To use it from another Go module, import
-`github.com/lawzava/schematic/sdk/schematic`. In that module's `go.mod`,
-use the absolute path to your checkout:
+Code nodes already have the SDK. To use it from another Go module:
 
-```go
-require github.com/lawzava/schematic v0.0.0
-replace github.com/lawzava/schematic => /absolute/path/to/checkout
+```
+go get github.com/lawzava/schematic/sdk/schematic@latest
 ```
 
 Schematic's own code is licensed under Apache-2.0. See `LICENSE` for
