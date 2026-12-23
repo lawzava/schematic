@@ -74,8 +74,7 @@ shasum -a 256 -c --ignore-missing SHA256SUMS
 The check prints the archive name with `OK`. If the check fails, do not
 run the archive. Download it again.
 
-Unpack it in a private folder. These instructions require a build with
-`-auth` support. For v0.1.2 use the guide for that version.
+Unpack it in a private folder.
 
 ```
 tar -xzf schematic_<version>_linux_amd64.tar.gz
