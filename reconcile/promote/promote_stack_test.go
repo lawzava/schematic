@@ -175,7 +175,7 @@ func TestM5UpgradeAvailableHasItsOwnPlan(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("PlanUpgrade = %+v %v %v", up, ok, err)
 	}
-	if up.Empty || up.StackVersion != compile.StackVersion || up.StackFrom != old.Version || up.ID == "" {
+	if up.Empty || up.StackVersion != compile.StackVersion || up.StackFrom != old.Version || !strings.HasPrefix(up.ID, "upgrade:") {
 		t.Fatalf("upgrade plan = %+v", up)
 	}
 	var route *promote.Step

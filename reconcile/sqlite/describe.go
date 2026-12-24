@@ -9,43 +9,22 @@ import (
 )
 
 // Describe words a step for a person, for example "Drop table orders (120
-// rows)". It reads the current table name and row count, so call it while the
-// step is still pending. When the step or table cannot be read it returns the
-// step's own Detail.
-func (a *Adapter) Describe(ctx context.Context, env string, s reconcile.Step) string {
-	fallback := s.Detail
-	if fallback == "" {
-		fallback = s.Action + " " + s.Key
+// rows)". Never re-count here: the displayed count must match the guard.
+func (a *Adapter) Describe(_ context.Context, _ string, s reconcile.Step) string {
+	if s.Description != "" {
+		return s.Description
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	db, err := a.open(ctx, env)
-	if err != nil {
-		return fallback
+	if s.Detail != "" {
+		return s.Detail
 	}
-	defer db.Close()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return fallback
-	}
-	defer tx.Rollback()
-	st, err := observe(ctx, tx)
-	if err != nil {
-		return fallback
-	}
-	owned, ok := st.owned[s.Key]
-	if !ok || !st.tables[owned.table.Name] {
-		return fallback
-	}
-	var rows int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+quote(owned.table.Name)).Scan(&rows); err != nil {
-		return fallback
-	}
+	return s.Action + " " + s.Key
+}
+
+func describeTable(s reconcile.Step, name string, rows int64) string {
 	noun := "rows"
 	if rows == 1 {
 		noun = "row"
 	}
-	name := owned.table.Name
 	switch s.Action {
 	case "drop_table":
 		return fmt.Sprintf("Drop table %s (%d %s)", name, rows, noun)
@@ -66,7 +45,7 @@ func (a *Adapter) Describe(ctx context.Context, env string, s reconcile.Step) st
 		}
 		return out
 	}
-	return fallback
+	return s.Detail
 }
 
 // requiredMarker ends a rebuild step's Detail when the rebuild adds NOT NULL

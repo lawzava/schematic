@@ -2,6 +2,7 @@ package promote_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/lawzava/schematic/compile"
 	"github.com/lawzava/schematic/reconcile"
 	"github.com/lawzava/schematic/reconcile/promote"
+	"github.com/lawzava/schematic/reconcile/sqlite"
 )
 
 // registry compiles every node into one "fake.thing" resource named after its
@@ -296,6 +298,194 @@ func TestFirstPromoteRecordsGenerationOne(t *testing.T) {
 	st, _ = r.svc.Status(context.Background())
 	if st.Differs || st.Current == nil || st.Current.Seq != 1 || st.State != promote.Applied {
 		t.Fatalf("after: %+v", st)
+	}
+}
+
+func rowCountService(t *testing.T, tweak func(*promote.Config)) (*promote.Service, *sql.DB, *records) {
+	t.Helper()
+	ctx := t.Context()
+	a, err := sqlite.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := compile.Resource{Key: "d/orders", Kind: "sqlite.table", Owner: "d",
+		Spec: json.RawMessage(`{"id":"orders","name":"orders","columns":[{"id":"n","name":"n","type":"INTEGER"}]}`)}
+	create, err := a.Plan(ctx, "prod", []compile.Resource{table})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Apply(ctx, "prod", create, false); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := a.DBPath("prod")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	rec := &records{}
+	cfg := promote.Config{
+		Project: "p", Records: rec, Stack: compile.Stack{Version: compile.StackVersion},
+		Head: func(context.Context) (promote.Head, error) {
+			return promote.Head{Snapshot: compile.Snapshot{ProjectID: "p", Revision: 1, Registry: registry{}}, Hash: "empty", Model: json.RawMessage(`[]`)}, nil
+		},
+		Adapters: []reconcile.Adapter{a},
+		Publish:  func(context.Context, compile.ResourceGraph) error { return nil },
+	}
+	if tweak != nil {
+		tweak(&cfg)
+	}
+	s, err := promote.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, db, rec
+}
+
+func TestM10ConfirmRejectsChangedRowCount(t *testing.T) {
+	ctx := t.Context()
+	s, db, rec := rowCountService(t, nil)
+	p, err := s.Plan(ctx)
+	if err != nil || !strings.Contains(p.Text, "Drop table orders (0 rows)") {
+		t.Fatalf("plan = %s, %v", p.Text, err)
+	}
+	if _, err := db.Exec(`INSERT INTO orders VALUES(1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Confirm(ctx, p.ID, true); !errors.Is(err, promote.ErrStale) || len(rec.gens) != 0 {
+		t.Fatalf("confirm = %v, generations = %d", err, len(rec.gens))
+	}
+	fresh, err := s.Plan(ctx)
+	if err != nil || !strings.Contains(fresh.Text, "Drop table orders (1 row)") {
+		t.Fatalf("new plan = %s, %v", fresh.Text, err)
+	}
+	if g, err := s.Confirm(ctx, fresh.ID, true); err != nil || g.Status != "applied" {
+		t.Fatalf("confirm = %+v, %v", g, err)
+	}
+}
+
+type insertingSnapshot struct {
+	*snapshots
+	insert func()
+}
+
+func (s *insertingSnapshot) Snapshot(context.Context, string) (string, error) {
+	if s.insert != nil {
+		s.insert()
+		s.insert = nil
+	}
+	return "", nil
+}
+
+type firstAdapter struct {
+	*adapter
+	after func()
+}
+
+type afterPreflight struct {
+	*sqlite.Adapter
+	insert func()
+}
+
+func (a *afterPreflight) Preflight(ctx context.Context, env string, p reconcile.Plan) error {
+	if err := a.Adapter.Preflight(ctx, env, p); err != nil {
+		return err
+	}
+	if a.insert != nil {
+		a.insert()
+		a.insert = nil
+	}
+	return nil
+}
+
+func (a *firstAdapter) Apply(ctx context.Context, env string, p reconcile.Plan, confirm bool) error {
+	if err := a.adapter.Apply(ctx, env, p, confirm); err != nil {
+		return err
+	}
+	if a.after != nil {
+		a.after()
+	}
+	return nil
+}
+
+func TestM10CountChangesDuringConfirm(t *testing.T) {
+	for _, window := range []string{"snapshot", "after first apply", "sqlite only"} {
+		t.Run(window, func(t *testing.T) {
+			ctx := t.Context()
+			first := &firstAdapter{adapter: &adapter{things: map[string]string{"web/site": "site"}}}
+			snap := &insertingSnapshot{snapshots: &snapshots{}}
+			late := &afterPreflight{}
+			s, db, rec := rowCountService(t, func(c *promote.Config) {
+				c.Snapshots = snap
+				if window == "sqlite only" {
+					late.Adapter = c.Adapters[0].(*sqlite.Adapter)
+					c.Adapters[0] = late
+				} else {
+					c.Adapters = append([]reconcile.Adapter{first}, c.Adapters...)
+				}
+			})
+			insert := func() {
+				if _, err := db.Exec(`INSERT INTO orders VALUES(1)`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch window {
+			case "after first apply":
+				first.after = insert
+			case "sqlite only":
+				late.insert = insert
+			default:
+				snap.insert = insert
+			}
+			p, err := s.Plan(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, err := s.Confirm(ctx, p.ID, true)
+			if len(rec.gens) != 1 || rec.gens[0].Status != "failed" || rec.current != 0 {
+				t.Fatalf("records = %+v, current = %d", rec.gens, rec.current)
+			}
+			var n int
+			if err := db.QueryRow(`SELECT count(*) FROM orders`).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("orders = %d, %v", n, err)
+			}
+			if window == "after first apply" {
+				if err != nil || len(first.calls) != 1 || !strings.Contains(g.Result, "Applied before the failure: fake.thing") {
+					t.Fatalf("partial apply = %+v, %v", g, err)
+				}
+				return
+			}
+			if !errors.Is(err, promote.ErrStale) || len(first.calls) != 0 {
+				t.Fatalf("confirm = %v, earlier adapter = %v", err, first.calls)
+			}
+			fresh, err := s.Plan(ctx)
+			if err != nil || !strings.Contains(fresh.Text, "Drop table orders (1 row)") {
+				t.Fatalf("fresh plan = %s, %v", fresh.Text, err)
+			}
+			if g, err := s.Confirm(ctx, fresh.ID, true); err != nil || g.Status != "applied" {
+				t.Fatalf("retry = %+v, %v", g, err)
+			}
+		})
+	}
+}
+
+func TestM10RollbackRejectsChangedCount(t *testing.T) {
+	s, db, rec := rowCountService(t, func(c *promote.Config) {
+		c.Decode = func(_ json.RawMessage, rev int64) (compile.Snapshot, error) {
+			return compile.Snapshot{ProjectID: "p", Revision: rev, Registry: registry{}}, nil
+		}
+	})
+	rec.gens = []promote.Gen{{ID: 1, Seq: 1, Status: "applied"}, {ID: 2, Seq: 2, Status: "applied"}}
+	rec.current = 2
+	p, err := s.PlanRollback(t.Context(), 1)
+	if err != nil || !strings.Contains(p.Text, "Drop table orders (0 rows)") {
+		t.Fatalf("rollback = %s, %v", p.Text, err)
+	}
+	if _, err := db.Exec(`INSERT INTO orders VALUES(1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfirmRollback(t.Context(), 1, p.ID, true); !errors.Is(err, promote.ErrStale) || len(rec.gens) != 2 {
+		t.Fatalf("rollback = %v, records = %+v", err, rec.gens)
 	}
 }
 

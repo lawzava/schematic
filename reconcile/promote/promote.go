@@ -685,6 +685,9 @@ func planID(p Plan, aps []adapterPlan, curID int64) string {
 		fmt.Fprintf(h, "\x00adapter\x00%d\x00%s", i, ap.plan.Guard)
 		for _, st := range ap.plan.Steps {
 			fmt.Fprintf(h, "\x00step\x00%s\x00%s\x00%d\x00%s", st.Key, st.Action, st.Safety, st.Detail)
+			if st.Guard != "" {
+				fmt.Fprintf(h, "\x00guard\x00%s", st.Guard)
+			}
 			for _, q := range st.SQL {
 				fmt.Fprintf(h, "\x00%s", q)
 			}
@@ -695,8 +698,18 @@ func planID(p Plan, aps []adapterPlan, curID int64) string {
 			fmt.Fprintf(h, "\x00publish\x00%s\x00%s\x00%s", st.Key, st.Safety, st.Description)
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil))[:16]
+	id := hex.EncodeToString(h.Sum(nil))[:16]
+	if kind == "upgrade" {
+		return upgradePrefix + id
+	}
+	return id
 }
+
+const upgradePrefix = "upgrade:"
+
+// IsUpgradeID selects the replacement plan on a stale response only.
+// Confirmation always compares the entire ID to the recomputed plan.
+func IsUpgradeID(id string) bool { return strings.HasPrefix(id, upgradePrefix) }
 
 func planText(p Plan) string {
 	var b strings.Builder
@@ -757,8 +770,9 @@ func rollbackNotes(p Plan) []string {
 // Confirm approves the plan with the given ID and applies it. The plan is
 // computed again from the model and prod as they are now; the approval holds
 // only if that plan has the same ID. A plan with destructive steps also needs
-// confirmDestructive. It returns the finished generation, which is failed when
-// the apply did not complete (with a nil error: the failure is the result).
+// confirmDestructive. A stale guard before any change returns ErrStale even
+// if a failed generation was recorded. Other apply failures return a failed
+// generation with nil error: the failure is the result.
 func (s *Service) Confirm(ctx context.Context, planID string, confirmDestructive bool) (Gen, error) {
 	return s.confirm(ctx, 0, planID, confirmDestructive)
 }
@@ -824,12 +838,16 @@ func (s *Service) confirm(ctx context.Context, rollbackTo int64, planID string, 
 		msg := failureText(applyErr, applied)
 		s.log.Warn("promote: apply failed", "generation", g.Seq, "err", applyErr)
 		// The finish must not depend on a canceled request context.
-		if err := s.cfg.Records.Finish(context.WithoutCancel(ctx), g.ID, false, msg); err != nil {
-			s.log.Error("promote: record the failure", "err", err)
+		finishErr := s.cfg.Records.Finish(context.WithoutCancel(ctx), g.ID, false, msg)
+		if finishErr != nil {
+			s.log.Error("promote: record the failure", "err", finishErr)
 		}
 		g.Status, g.Result = "failed", msg
 		s.retain(ctx, g)
 		s.set(func(p *phase) { p.state, p.message, p.last = Failed, msg, &g })
+		if finishErr == nil && len(applied) == 0 && errors.Is(applyErr, reconcile.ErrStalePlan) {
+			return g, ErrStale
+		}
 		return g, nil
 	}
 	// The count is the plan's steps, the lines the person confirmed; applied
@@ -920,6 +938,14 @@ func failureText(err error, applied []string) string {
 
 // apply runs the adapters in order, then Publish. It returns what applied.
 func (s *Service) apply(ctx context.Context, c *computed, confirm bool, note func(string)) (applied []string, err error) {
+	// The snapshot may take time. Recheck before a site switch goes live.
+	for _, ap := range c.adapters {
+		if check, ok := ap.adapter.(reconcile.Preflighter); ok && len(ap.plan.Steps) != 0 {
+			if err := check.Preflight(ctx, Env, ap.plan); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, ap := range c.adapters {
 		if len(ap.plan.Steps) == 0 {
 			continue

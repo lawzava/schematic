@@ -200,10 +200,18 @@ func (s *server) confirmPromotion(w http.ResponseWriter, r *http.Request, rollba
 		var perr error
 		if rollback {
 			plan, perr = s.cfg.Promote.PlanRollback(r.Context(), req.Generation)
+		} else if promote.IsUpgradeID(req.PlanID) {
+			if src, ok := s.cfg.Promote.(PromoteUpgradeSource); ok {
+				var available bool
+				plan, available, perr = src.PlanUpgrade(r.Context())
+				if !available {
+					plan = promote.Plan{}
+				}
+			}
 		} else {
 			plan, perr = s.cfg.Promote.Plan(r.Context())
 		}
-		if perr == nil {
+		if perr == nil && plan.ID != "" {
 			extra["plan"] = plan
 		}
 		writeCoded(w, http.StatusConflict, "stale_plan", "that plan is no longer current; review the new plan", extra)
