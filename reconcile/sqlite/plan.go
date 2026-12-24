@@ -220,7 +220,7 @@ func (a *Adapter) Plan(ctx context.Context, env string, desired []compile.Resour
 		_, refused := failedKey[o]
 		return desired && refused
 	})
-	p.Guard, err = planGuard(ctx, tx)
+	p.Guard, err = planGuard(ctx, tx, s, p.Steps)
 	if err != nil {
 		return reconcile.Plan{}, err
 	}
@@ -234,9 +234,48 @@ func (a *Adapter) Plan(ctx context.Context, env string, desired []compile.Resour
 // words for the person: its block fails, every other block plans.
 type refusal struct{ error }
 
+type tableCount struct {
+	Name string
+	Rows int64
+}
+
+// Schema and ownership guard the whole plan. Row counts belong to destructive
+// steps so filtering a step also removes its count from the approval.
+func planGuard(ctx context.Context, tx *sql.Tx, s state, steps []reconcile.Step) (string, error) {
+	for i, step := range steps {
+		if step.Action != "drop_table" && step.Action != "rebuild_table" {
+			continue
+		}
+		// Renames are planned but not executed yet. A missing table only
+		// needs its ownership entry removed; the schema guard covers that.
+		var c tableCount
+		if name := s.physicalName[step.Key]; s.schema[name] != "" {
+			rows, err := rowCount(ctx, tx, name)
+			if err != nil {
+				return "", err
+			}
+			c = tableCount{Name: name, Rows: rows}
+			steps[i].Description = describeTable(step, name, c.Rows)
+		}
+		if step.Safety == reconcile.Destructive {
+			raw, err := json.Marshal(c)
+			if err != nil {
+				return "", err
+			}
+			steps[i].Guard = string(raw)
+		}
+	}
+	return schemaGuard(ctx, tx)
+}
+
+func rowCount(ctx context.Context, tx *sql.Tx, name string) (int64, error) {
+	var n int64
+	err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+quote(name)).Scan(&n)
+	return n, err
+}
+
 // Hash schema and ownership separately so their boundaries are unambiguous.
-// Application rows may change between planning and applying.
-func planGuard(ctx context.Context, tx *sql.Tx) (string, error) {
+func schemaGuard(ctx context.Context, tx *sql.Tx) (string, error) {
 	schema := `SELECT coalesce(group_concat(v,''),'') FROM (SELECT quote(type)||quote(name)||quote(tbl_name)||quote(sql) AS v FROM sqlite_schema ORDER BY type,name)`
 	queries := []string{schema}
 	var hasMetadata bool

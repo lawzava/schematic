@@ -3,6 +3,7 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -36,6 +37,10 @@ type Step struct {
 	Safety Safety
 	Detail string
 	SQL    []string
+	// Description, when set, words the step from the planning snapshot.
+	Description string `json:",omitempty"`
+	// Guard binds approval to this step only, not to a filtered-out step.
+	Guard string `json:",omitempty"`
 }
 
 type Plan struct {
@@ -74,6 +79,15 @@ func (e ResourceErrors) Error() string {
 		parts = append(parts, k+": "+e[k].Error())
 	}
 	return strings.Join(parts, "; ")
+}
+
+// ErrStalePlan means a guard changed and the adapter applied nothing.
+var ErrStalePlan = errors.New("stale plan")
+
+// Preflighter checks guards before any adapter applies. It cannot replace
+// the check inside Apply: writes may still arrive between the two.
+type Preflighter interface {
+	Preflight(context.Context, string, Plan) error
 }
 
 // Adapter consumes the applicable resources from a compiled ResourceGraph.

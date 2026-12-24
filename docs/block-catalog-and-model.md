@@ -635,7 +635,20 @@ permissions, users, logic) are listed as safe additions or disruptive removals.
 Confirm (`POST .../promote/confirm`, user actor only) approves one plan ID,
 re-plans, rejects a stale ID with the new plan, needs `confirmDestructive` for
 a plan with a destructive step, and applies in the draft's order (static, SQLite,
-schedules, then auth, Caddy, Data API, logic). Each promote records a prod
+schedules, then auth, Caddy, Data API, logic). A table drop or destructive
+rebuild binds approval to the row count shown in the plan. Edits and a delete
+followed by an insert that leave the count unchanged do not invalidate approval.
+Neither do writes to tables with no destructive step in the approved plan.
+If a writer keeps changing the count, stop or remove it before deleting the table.
+
+SQLite checks the counts after the snapshot, before any adapter applies, and
+again under the write lock in its apply transaction. A mismatch at either
+check leaves the rows intact and fails the generation. If nothing applied,
+the user gets a stale response and a new plan. If an earlier adapter already
+applied, the user sees a failure listing what changed: a site may already be
+live or removed while the database and API stay unchanged.
+
+Each promote records a prod
 generation (canonical model JSON, semantic hash, stack version, plan text and
 a result in words). The prod pointer moves only when every step applied and
 the publish succeeded; a failed generation says what applied, prod keeps

@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/lawzava/schematic/compile"
 	"github.com/lawzava/schematic/reconcile"
+	"github.com/lawzava/schematic/reconcile/sqlite"
 )
 
 // fakeRegistry compiles every node into the resources listed in its config:
@@ -390,6 +392,43 @@ func TestM26DraftOnlyAndStatusTransitions(t *testing.T) {
 	}
 	if g.Environment != "draft" || len(g.Resources) != 2 {
 		t.Fatalf("published graph = %+v", g)
+	}
+}
+
+func TestM10DraftRowCountChangeWaitsForNewApproval(t *testing.T) {
+	a, err := sqlite.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := compile.Resource{Key: "d/orders", Kind: "sqlite.table", Owner: "d",
+		Spec: json.RawMessage(`{"id":"orders","name":"orders","columns":[{"id":"n","name":"n","type":"INTEGER"}]}`)}
+	create, err := a.Plan(t.Context(), Env, []compile.Resource{table})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Apply(t.Context(), Env, create, false); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, time.Millisecond, func(c *Config) { c.Adapters = []reconcile.Adapter{a} })
+	old := r.wait("drop", state(Waiting))
+	path, _ := a.DBPath(Env)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO orders VALUES(1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.l.Confirm(t.Context(), old.PlanID); !errors.Is(err, ErrStale) {
+		t.Fatalf("old approval: %v", err)
+	}
+	fresh := r.l.Status()
+	if fresh.State != Waiting || fresh.PlanID == old.PlanID || blockOf(t, fresh, "d").Steps[0].Description != "Drop table orders (1 row)" {
+		t.Fatalf("replacement plan: %+v", fresh)
+	}
+	if err := r.l.Confirm(t.Context(), fresh.PlanID); err != nil || r.l.Status().State != Applied {
+		t.Fatalf("fresh approval: %v, %+v", err, r.l.Status())
 	}
 }
 

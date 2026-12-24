@@ -114,6 +114,38 @@ func (f *fakeUpgradePromote) PlanUpgrade(context.Context) (promote.Plan, bool, e
 	return f.plan, f.ok, nil
 }
 
+func (f *fakeUpgradePromote) Confirm(context.Context, string, bool) (promote.Gen, error) {
+	return promote.Gen{}, promote.ErrStale
+}
+
+func TestM53StaleUpgradeReturnsUpgradePlan(t *testing.T) {
+	e := newEnv(t)
+	f := &fakeUpgradePromote{ok: true, plan: promote.Plan{ID: "upgrade:new", StackVersion: "new", StackFrom: "old"}}
+	srv := httptest.NewServer(New(Config{Version: "test", Model: e.store, Live: e.live, DefaultProject: e.project, Promote: f}))
+	t.Cleanup(srv.Close)
+	url := srv.URL + "/api/projects/" + e.project + "/promote/confirm"
+	confirm := func(id string) map[string]any {
+		code, body := doJSON(t, "POST", url, `{"planId":"`+id+`","actor":{"type":"user","session":"s1"}}`)
+		if code != 409 || body["code"] != "stale_plan" {
+			t.Fatalf("confirm = %d %v", code, body)
+		}
+		plan, _ := body["plan"].(map[string]any)
+		return plan
+	}
+	if p := confirm("upgrade:old"); p["id"] != "upgrade:new" || p["stackFrom"] != "old" {
+		t.Errorf("replacement upgrade = %v", p)
+	}
+	if p := confirm("old"); p["id"] != "plain" {
+		t.Errorf("replacement publish = %v", p)
+	}
+	f.mu.Lock()
+	f.ok = false
+	f.mu.Unlock()
+	if p := confirm("upgrade:old"); p != nil {
+		t.Errorf("unexpected replacement after upgrade disappeared: %v", p)
+	}
+}
+
 func TestM53PromotePlanUpgradeOption(t *testing.T) {
 	e := newEnv(t)
 	f := &fakeUpgradePromote{ok: true, plan: promote.Plan{ID: "up1", StackVersion: "new", StackFrom: "old", Env: "prod"}}

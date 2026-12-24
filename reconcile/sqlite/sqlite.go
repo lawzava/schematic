@@ -5,6 +5,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,6 +48,10 @@ func (a *Adapter) DBPath(env string) (string, error) {
 	return filepath.Join(a.dataDir, env+".sqlite"), nil
 }
 func (a *Adapter) open(ctx context.Context, env string) (*sql.DB, error) {
+	return a.openDB(ctx, env, false)
+}
+
+func (a *Adapter) openDB(ctx context.Context, env string, immediate bool) (*sql.DB, error) {
 	path, err := a.DBPath(env)
 	if err != nil {
 		return nil, err
@@ -58,6 +63,10 @@ func (a *Adapter) open(ctx context.Context, env string) (*sql.DB, error) {
 	}
 	if err = f.Close(); err != nil {
 		return nil, err
+	}
+	if immediate {
+		// Wait for writers before reading the guard, not on a lock upgrade.
+		path += "?_txlock=immediate"
 	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -106,6 +115,53 @@ func (a *Adapter) Observe(ctx context.Context, env string) ([]compile.Resource, 
 	return out, nil
 }
 
+// Preflight catches changes during the snapshot before other adapters apply.
+func (a *Adapter) Preflight(ctx context.Context, env string, p reconcile.Plan) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	db, err := a.open(ctx, env)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return checkGuard(ctx, tx, p)
+}
+
+func checkGuard(ctx context.Context, tx *sql.Tx, p reconcile.Plan) error {
+	schema, err := schemaGuard(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if schema != p.Guard {
+		return fmt.Errorf("%w: SQLite schema or ownership changed", reconcile.ErrStalePlan)
+	}
+	for _, step := range p.Steps {
+		if step.Safety != reconcile.Destructive {
+			continue
+		}
+		var c tableCount
+		if json.Unmarshal([]byte(step.Guard), &c) != nil {
+			return fmt.Errorf("%w: missing SQLite row count guard", reconcile.ErrStalePlan)
+		}
+		if c.Name == "" {
+			continue // ownership only; the table was already absent
+		}
+		n, err := rowCount(ctx, tx, c.Name)
+		if err != nil {
+			return err
+		}
+		if n != c.Rows {
+			return fmt.Errorf("%w: row count changed for table %s", reconcile.ErrStalePlan, c.Name)
+		}
+	}
+	return nil
+}
+
 // Apply executes every step and ownership update atomically. Foreign keys must
 // be disabled before BEGIN for SQLite's create-copy-drop-rename rebuild recipe;
 // foreign_key_check validates the complete result before COMMIT. No cascades run
@@ -127,7 +183,7 @@ func (a *Adapter) Apply(ctx context.Context, env string, p reconcile.Plan, confi
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	db, err := a.open(ctx, env)
+	db, err := a.openDB(ctx, env, true)
 	if err != nil {
 		return err
 	}
@@ -145,12 +201,8 @@ func (a *Adapter) Apply(ctx context.Context, env string, p reconcile.Plan, confi
 		return err
 	}
 	defer tx.Rollback()
-	guard, err := planGuard(ctx, tx)
-	if err != nil {
+	if err := checkGuard(ctx, tx, p); err != nil {
 		return err
-	}
-	if guard != p.Guard {
-		return fmt.Errorf("stale SQLite plan: schema or ownership changed")
 	}
 	if len(p.Steps) > 0 {
 		if _, err = tx.ExecContext(ctx, createMetadata); err != nil {

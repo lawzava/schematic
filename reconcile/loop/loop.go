@@ -1084,6 +1084,9 @@ func planID(rev int64, plans []adapterPlan, bind ...string) string {
 		fmt.Fprintf(h, "\x00adapter\x00%d\x00%s", i, ap.plan.Guard)
 		for _, s := range ap.plan.Steps {
 			fmt.Fprintf(h, "\x00step\x00%s\x00%s\x00%d\x00%s", s.Key, s.Action, s.Safety, s.Detail)
+			if s.Guard != "" {
+				fmt.Fprintf(h, "\x00guard\x00%s", s.Guard)
+			}
 			for _, q := range s.SQL {
 				fmt.Fprintf(h, "\x00%s", q)
 			}
