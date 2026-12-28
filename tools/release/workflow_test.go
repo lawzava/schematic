@@ -58,8 +58,8 @@ func readWorkflow(t *testing.T, name string) workflow {
 // TestReleaseWorkflow checks release.yml without running it: it runs only on
 // a v* tag push, may write contents and nothing else, runs go vet and go test
 // before the release tool, builds with the tool for the pushed tag, then
-// publishes with the tool's -publish mode (draft, upload, asset check,
-// publish; see publish.go) instead of raw gh commands, and pins its actions
+// uploads with the tool's -draft mode (draft, upload, digest check; see
+// publish.go) instead of raw gh commands, never publishes, and pins its actions
 // to the versions ci.yml uses.
 func TestReleaseWorkflow(t *testing.T) {
 	wf := readWorkflow(t, "release.yml")
@@ -84,10 +84,10 @@ func TestReleaseWorkflow(t *testing.T) {
 		t.Fatalf("release.yml has %d jobs, want 1", len(wf.Jobs))
 	}
 	const (
-		vet     = "go vet ./..."
-		test    = "go test ./..."
-		build   = `go run ./tools/release -version "$GITHUB_REF_NAME" -out "$RUNNER_TEMP/release"`
-		publish = `go run ./tools/release -publish -version "$GITHUB_REF_NAME" -out "$RUNNER_TEMP/release"`
+		vet   = "go vet ./..."
+		test  = "go test ./..."
+		build = `go run ./tools/release -version "$GITHUB_REF_NAME" -out "$RUNNER_TEMP/release"`
+		draft = `go run ./tools/release -draft -version "$GITHUB_REF_NAME" -out "$RUNNER_TEMP/release"`
 	)
 	for name, job := range wf.Jobs {
 		if job.Permissions != nil {
@@ -105,25 +105,28 @@ func TestReleaseWorkflow(t *testing.T) {
 				t.Errorf("step %q interpolates an expression into its script; pass it through env", s.Name)
 			}
 			if strings.Contains(s.Run, "gh ") {
-				t.Errorf("step %q runs gh itself; the upload belongs to the tool's -publish mode", s.Name)
+				t.Errorf("step %q runs gh itself; the upload belongs to the tool's -draft mode", s.Name)
+			}
+			if strings.Contains(s.Run, "-publish") || strings.Contains(s.Run, "--draft") {
+				t.Errorf("step %q publishes the release; a person does that after a local rebuild", s.Name)
 			}
 			run := strings.TrimSpace(s.Run)
-			for _, key := range []string{vet, test, build, publish} {
+			for _, key := range []string{vet, test, build, draft} {
 				if run == key {
 					step[key] = i
 				}
 			}
-			if run == publish && (s.Env["GH_TOKEN"] != "${{ github.token }}" || s.Env["GH_REPO"] != "${{ github.repository }}") {
-				t.Errorf("the publish step lacks GH_TOKEN from github.token or GH_REPO from github.repository: %v", s.Env)
+			if run == draft && (s.Env["GH_TOKEN"] != "${{ github.token }}" || s.Env["GH_REPO"] != "${{ github.repository }}") {
+				t.Errorf("the draft step lacks GH_TOKEN from github.token or GH_REPO from github.repository: %v", s.Env)
 			}
 		}
-		for _, key := range []string{vet, test, build, publish} {
+		for _, key := range []string{vet, test, build, draft} {
 			if _, ok := step[key]; !ok {
 				t.Errorf("job %s has no step that runs %q", name, key)
 			}
 		}
-		if !(step[vet] < step[build] && step[test] < step[build] && step[build] < step[publish]) {
-			t.Errorf("step order %v; want the checks, then the build, then the publish", step)
+		if !(step[vet] < step[build] && step[test] < step[build] && step[build] < step[draft]) {
+			t.Errorf("step order %v; want the checks, then the build, then the draft", step)
 		}
 	}
 }
