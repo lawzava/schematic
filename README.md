@@ -29,7 +29,6 @@ set -e
 git clone https://github.com/lawzava/schematic.git
 cd schematic
 go run gioui.org/cmd/gogio@v0.10.3 -target js -name schematic -ldflags="-s -w" -o webui/dist ./ui
-go run ./tools/compress webui/dist
 mkdir -m 700 "$HOME/schematic-demo"
 go build -trimpath -o "$HOME/schematic-demo/schematic" ./cmd/schematic
 cd "$HOME/schematic-demo"
@@ -46,6 +45,11 @@ Stop with Ctrl+C. To reopen `./data`, run `./schematic` from
 cd "$HOME/schematic-demo" &&
 ./schematic -auth local -data ./data -addr 127.0.0.1:9080 -apps-addr 127.0.0.1:9081
 ```
+
+For a fresh checkout on localhost, you can skip UI compression. If
+`webui/dist` already contains `.br` or `.gz` files, run
+`go run ./tools/compress webui/dist` after `gogio` and before `go build`.
+Otherwise you may end up with the old UI in the new binary.
 
 The editor build replaces the tracked placeholder. See the
 [build notes](docs/install.md#run-the-plain-binary) before committing.
