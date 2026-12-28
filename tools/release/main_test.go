@@ -148,7 +148,7 @@ func TestReleaseGuideLinks(t *testing.T) {
 	}
 }
 
-func TestReleaseFontLicense(t *testing.T) {
+func TestReleaseNotices(t *testing.T) {
 	targets, err := parseTargets(defaultTargets)
 	if err != nil {
 		t.Fatal(err)
@@ -162,15 +162,32 @@ func TestReleaseFontLicense(t *testing.T) {
 		}
 		dir := t.TempDir()
 		unpack(t, dst, dir)
-		license := filepath.Join(dir, "base", "OFL.txt")
-		st, err := os.Stat(license)
-		if err != nil || st.Mode().Perm() != 0o644 || st.Size() == 0 ||
-			fileSHA256(t, license) != fileSHA256(t, "../../ui/fonts/OFL.txt") {
-			t.Fatalf("%s: missing, unreadable or incorrect font license: %v", name, err)
+		root := filepath.Join(dir, "base")
+		for _, notice := range []string{"LICENSE", "NOTICE", "THIRD_PARTY.md", "OFL.txt", "ui/fonts/OFL.txt"} {
+			src := notice
+			if notice == "OFL.txt" {
+				src = "ui/fonts/OFL.txt"
+			}
+			got := filepath.Join(root, notice)
+			st, err := os.Stat(got)
+			if err != nil || st.Mode().Perm() != 0o644 || st.Size() == 0 ||
+				fileSHA256(t, got) != fileSHA256(t, filepath.Join("../..", src)) {
+				t.Errorf("%s: missing or incorrect %s: %v", name, notice, err)
+			}
 		}
-		missing := releaseMembers(t.TempDir(), platform, "main.go")
-		if err := writeArchive(dst, "base", missing, time.Now()); err == nil || !strings.Contains(err.Error(), "OFL.txt") {
-			t.Fatalf("%s: missing license should fail the release, got %v", name, err)
+		// Use the extracted tree as a source with one required file missing.
+		for _, notice := range []string{"LICENSE", "NOTICE", "THIRD_PARTY.md", "ui/fonts/OFL.txt"} {
+			file := filepath.Join(root, notice)
+			if err := os.Rename(file, file+".bak"); err != nil {
+				t.Fatal(err)
+			}
+			missing := releaseMembers(root, platform, "main.go")
+			if err := writeArchive(dst, "base", missing, time.Now()); !os.IsNotExist(err) || !strings.Contains(err.Error(), file) {
+				t.Errorf("%s: missing %s should fail the release, got %v", name, notice, err)
+			}
+			if err := os.Rename(file+".bak", file); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

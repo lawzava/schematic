@@ -4,7 +4,7 @@
 // placeholder in webui/dist stays untouched), and cross-compiles the server
 // for each target with CGO_ENABLED=0, -trimpath and the version stamped. It
 // writes one archive per target (zip for windows, tar.gz otherwise) holding
-// the binary, guides, font license and optional extras, and a SHA256SUMS file.
+// the binary, guides, license notices and optional extras, and a SHA256SUMS file.
 // Entries carry the commit time (or SOURCE_DATE_EPOCH), so a rebuild of the
 // same commit gives the same checksums. Run it from the repository root:
 //
@@ -50,7 +50,7 @@ const gogioVersion = "v0.10.3"
 const defaultTargets = "linux/amd64,linux/arm64,darwin/arm64,darwin/amd64"
 
 // extras are copied into each archive when the repository has them.
-var extras = []string{"LICENSE", "LICENSE.md", "README.md"}
+var extras = []string{"LICENSE.md", "README.md"}
 
 type target struct{ GOOS, GOARCH string }
 
@@ -245,6 +245,8 @@ func releaseMembers(root string, t target, bin string) []member {
 		{"OFL.txt", filepath.Join(root, "ui/fonts/OFL.txt"), 0o644},
 	}
 	for _, name := range []string{
+		"LICENSE", "NOTICE", "THIRD_PARTY.md",
+		"ui/fonts/OFL.txt", "go.mod", "go.sum", // linked from THIRD_PARTY.md
 		"docs/install.md", "docs/tester-guide.md", "docs/agents.md",
 		"docs/block-catalog-and-model.md",
 		"deploy/coolify/pilot.md", "deploy/coolify/compose.yaml",
