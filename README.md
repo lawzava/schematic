@@ -1,9 +1,10 @@
 # schematic
 
-Draw a service, change it with a prompt or an MCP agent and review
-what will change before users see it. The canvas is the running system's
-source of truth. Blocks hold configuration, intent and notes. Edges grant
-access. Every edit has an actor and a place in the timeline.
+Build a poll on the canvas, cast a test vote and publish with an empty
+tally. Then fix a typo without losing live votes. The canvas defines the
+running service. Blocks hold configuration, intent and notes. Edges grant
+access. Edit by hand, with a prompt or through an MCP agent. Review changes
+before users see them and see who made each edit in the timeline.
 
 **Status: self-hosted prototype through MVP 5.** One Go process serves
 static sites, HTTP handlers, scheduled jobs and application data. It uses
@@ -12,42 +13,67 @@ provider is optional and never handles requests from your users.
 
 ## Try it without an API key
 
-Start with a small app and test data. From a clean source tree on Linux or
-macOS with Go 1.27 or newer, build the editor and server together:
+Use a trusted Linux or macOS computer with Git for the clone, Go 1.27 or
+newer and a current browser. You need network access for the clone and
+any missing dependencies. Build the editor first. `go install` alone
+serves a placeholder instead of the canvas.
 
-```
+**Any user or program on this computer can control the local workspace.**
+Never proxy, tunnel or forward the ports. Start from a directory where
+`schematic` does not exist. The build creates a private folder outside
+the checkout and stops if that folder already exists.
+
+```sh
+(
+set -e
+git clone https://github.com/lawzava/schematic.git
+cd schematic
 go run gioui.org/cmd/gogio@v0.10.3 -target js -name schematic -ldflags="-s -w" -o webui/dist ./ui
 go run ./tools/compress webui/dist
-go build -trimpath -o schematic ./cmd/schematic
+mkdir -m 700 "$HOME/schematic-demo"
+go build -trimpath -o "$HOME/schematic-demo/schematic" ./cmd/schematic
+cd "$HOME/schematic-demo"
+./schematic
+)
+```
+
+Open the printed editor URL (default `http://localhost:8080/`) if the
+browser doesn't open. A fresh, unconfigured installation needs no enrollment.
+Stop with Ctrl+C. To reopen `./data`, run `./schematic` from
+`$HOME/schematic-demo` again. If port 8080 or 8081 is busy, use:
+
+```sh
+cd "$HOME/schematic-demo" &&
+./schematic -auth local -data ./data -addr 127.0.0.1:9080 -apps-addr 127.0.0.1:9081
 ```
 
 The editor build replaces the tracked placeholder. See the
 [build notes](docs/install.md#run-the-plain-binary) before committing.
-For a container, follow the [installation guide](docs/install.md).
-Move the binary into a fresh private folder **outside the checkout**.
-From there run:
-
-```
-./schematic
-```
-
-The editor opens without enrollment on a fresh, unconfigured installation.
-If needed, open [the editor](http://localhost:8080/) yourself. Run from
-the same folder next time. Your work lives in `./data`. Trust every user
-and process on this computer. Never forward the ports.
-
 On a shared machine, a container or a VPS, use [passkeys](docs/install.md#builder-access).
 No specific hosting platform is required. Only the operator can enable
 [OpenAI prompts](docs/install.md#optional-prompts-and-agents) or [MCP](docs/agents.md).
 
-1. On a blank canvas, enter a question
-   and choose **Create poll**, or choose **Waitlist**, enter a heading and
-   choose **Create waitlist**.
-2. Open **Apps → Preview**. Vote or submit a test signup. Check waitlist
-   entries in **Responses → View rows**, not on the public page.
-3. Select **Poll** or **Waitlist** to edit the text. Choose **Save to Draft**.
-4. Choose **Publish**, review and confirm. **Apps → Live** shows the live
-   link. Test rows stay in draft. A local link works only on this device.
+### Publish a poll and check the votes
+
+1. On a blank canvas, choose **Poll · yes or no**, enter “Pizza on Friday?”
+   and choose **Create poll**. Open **Apps → Preview** and vote **Yes**.
+2. Select **Poll → Page text**. Change the question to “Pizza for lunch on
+   Friday?” and choose **Save to Draft**. Reopen Preview. The question
+   changed and the Yes vote remains.
+3. Choose **Publish**, review the changes and confirm **Publish**. Open
+   **Apps → Live**. Both counts start at zero. Vote **No** once.
+4. On the canvas, select **Votes**, choose **Live** and `ballots`, then
+   **View rows**. Expect one row with `choice` set to `no`. The Yes vote
+   stayed in draft.
+5. Change only the wording to “Friday lunch: pizza?” and save to draft.
+   Check that Preview changed but Live still shows the previous question.
+   Review and publish again. Reopen Live. The new wording and the one
+   No vote should both be there. A local live link works only on this device.
+
+Prefer a [waitlist](docs/tester-guide.md#try-a-waitlist-or-poll)? Choose
+**Waitlist**, enter a heading and choose **Create waitlist**. Submit a test
+address in Preview. Check `signups` in **Responses → View rows**, not on
+the public page.
 
 Poll visitors vote anonymously. Each submission counts, including repeats
 and submissions from other sites. Do not use it for a binding vote.
@@ -97,10 +123,6 @@ as JSON. The draft records one generation for every apply of a changed
 model and one per stack upgrade; the report counts both.
 
 ## Source notes
-
-Clone this repository and build from the checkout, as shown above.
-`go install github.com/lawzava/schematic/cmd/schematic@latest` builds the
-server with a placeholder page instead of the editor.
 
 Code nodes already have the SDK. To use it from another Go module:
 
