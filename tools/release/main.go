@@ -10,10 +10,17 @@
 //
 //	go run ./tools/release -version v0.1.0 -out dist [-targets linux/amd64,darwin/arm64]
 //
-// With -publish it uploads a built -out directory to the GitHub release of
-// the tag with the gh CLI instead (see publish):
+// With -draft it uploads a built -out directory to a draft GitHub release of
+// the tag with the gh CLI instead, and checks the draft against the files
+// (see uploadDraft). The release workflow does this and never publishes:
 //
-//	go run ./tools/release -publish -version v0.1.0 -out dist
+//	go run ./tools/release -draft -version v0.1.0 -out dist
+//
+// With -publish it publishes that draft, and changes nothing else (see
+// publish). A maintainer runs it by hand. -out must hold a trusted local
+// rebuild, never files downloaded from the draft: the draft is published only
+// when GitHub's digests equal the rebuild's, so a workflow run that uploaded
+// other bytes is caught. usage lists the steps.
 package main
 
 import (
@@ -67,27 +74,57 @@ func main() {
 	version := flag.String("version", "", "release version, e.g. v0.1.0 (required)")
 	out := flag.String("out", "", "output directory for the archives and SHA256SUMS (required)")
 	targets := flag.String("targets", defaultTargets, "comma-separated GOOS/GOARCH list")
-	pub := flag.Bool("publish", false, "upload the files in -out to the GitHub release of -version with gh, instead of building")
+	draft := flag.Bool("draft", false, "upload the files in -out to a draft GitHub release of -version with gh and check it, instead of building")
+	pub := flag.Bool("publish", false, "publish the draft release of -version with gh if it holds exactly the files in -out, a trusted local rebuild, instead of building")
+	flag.Usage = func() {
+		fmt.Fprint(flag.CommandLine.Output(), usage)
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 
-	if err := release(*version, *out, *targets, *pub); err != nil {
+	if err := release(*version, *out, *targets, *draft, *pub); err != nil {
 		fmt.Fprintln(os.Stderr, "release:", err)
 		os.Exit(1)
 	}
 }
 
-func release(version, out, targets string, pub bool) error {
+const usage = `Usage, from the repository root:
+  go run ./tools/release -version TAG -out DIR            build the archives
+  go run ./tools/release -draft -version TAG -out DIR     upload them to a draft release
+  go run ./tools/release -publish -version TAG -out DIR   publish that draft
+
+The release workflow builds and runs -draft. To publish, a maintainer rebuilds
+the files locally and does not download them from the draft:
+  1. Make a fresh clone, check out TAG and check that it is the reviewed commit.
+  2. Use the exact Go version of the workflow run (its setup-go log), for
+     example with GOTOOLCHAIN. Leave GITHUB_SHA, SOURCE_DATE_EPOCH, GOFLAGS and
+     other Go build settings unset.
+  3. Build into a new directory outside the clone.
+  4. Run -publish with that directory from the same clone.
+-publish stops if any file differs. Then find the cause; do not copy files from
+the draft into DIR.
+
+Flags:
+`
+
+func release(version, out, targets string, draft, pub bool) error {
 	if flag.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flag.Arg(0))
+	}
+	if draft && pub {
+		return errors.New("-draft and -publish cannot be combined: check the draft against a local rebuild before publishing it")
 	}
 	if out == "" {
 		return errors.New("-out is required")
 	}
-	if pub {
+	if draft || pub {
 		ctx := context.Background()
 		commit, err := builtCommit(ctx, ".", os.Getenv)
 		if err != nil {
 			return err
+		}
+		if draft {
+			return uploadDraft(ctx, runGH, version, commit, out, os.Stdout)
 		}
 		return publish(ctx, runGH, version, commit, out, os.Stdout)
 	}
