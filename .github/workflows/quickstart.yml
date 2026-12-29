@@ -1,0 +1,37 @@
+name: quickstart
+
+# Runs the README quickstart on a clean hosted runner, by hand and on public
+# main only. It restores no cache, needs no API key and uploads nothing.
+# tools/quickstart/workflow_test.go checks this file.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quickstart
+  cancel-in-progress: false
+
+jobs:
+  quickstart:
+    if: github.repository == 'lawzava/schematic' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # The job condition ignores case, so a branch named Main would pass it.
+      - name: Require the main branch
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The runner image already has Node and Chrome. Keep the version equal
+      # to playwrightVersion in tools/quickstart.
+      - name: Install the browser driver
+        run: npm install --global --ignore-scripts --no-audit --no-fund @playwright/cli@0.1.27
+      - name: Follow the README quickstart
+        run: go run ./tools/quickstart
